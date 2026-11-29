@@ -1,8 +1,9 @@
 // AI growth analyst. Gemini function-calling loop; every tool reads live data from Supabase (REST, anon key, RLS-protected).
 // Env: GEMINI_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY, optional GEMINI_MODEL.
 const M = require('../public/model.js');
+let DEADLINE = 0;
 const SB = process.env.SUPABASE_URL, KEY = process.env.SUPABASE_ANON_KEY, GKEY = process.env.GEMINI_API_KEY;
-const MODELS = (process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : []).concat(['gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'gemini-3.5-flash', 'gemini-flash-latest']);
+const MODELS = (process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : []).concat(['gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest']);
 const TABLES = ['cf_v_funnel', 'cf_v_overview', 'cf_v_status_pool', 'cf_v_weekly', 'cf_v_checkin_quality', 'cf_v_show_cohorts', 'cf_v_signal_showup', 'cf_campaigns', 'cf_targets', 'cf_daily_marketing', 'cf_people', 'cf_interactions', 'cf_registrations', 'cf_registration_history', 'cf_checkins', 'cf_tasks', 'cf_experiments'];
 const H = { apikey: KEY, Authorization: 'Bearer ' + KEY };
 const get = async (p, extra = {}) => { const r = await fetch(`${SB}/rest/v1/${p}`, { headers: { ...H, ...extra } }); if (!r.ok) throw new Error('database error ' + r.status + ' ' + (await r.text()).slice(0, 160)); return r; };
@@ -65,10 +66,10 @@ const SYS = `You are the embedded growth analyst for the CampusFest Mumbai atten
 RULES: (1) Call a tool before stating any number about performance, plan, targets, budget, people or tasks; never use outside knowledge for figures. (2) Do any arithmetic you add with the calculate tool and show it briefly. (3) Label EVIDENCE (tool output) separately from ASSUMPTIONS (the plan's m, gap closure, recovery rate) and from CORRELATIONS (cohort show-up differences are not causal). (4) Recommend scale / change / stop with the numbers behind them. (5) To create work, call propose_task; never say a task exists until the user confirms. (6) If the data cannot answer, say so plainly and name what is missing.
 THE DATA CAN ANSWER: spend, platform counts (impressions, clicks, reach, sessions: NOT unique people), identified people, registration starts, registrations and status history, confirmed, verified check-ins (including day 1 vs day 2, scanner vs manual, denied/pending), opt-outs, engagement events, weekly trends, the 2026 plan, experiments, tasks.
 THE DATA CANNOT ANSWER: ticket price or revenue, attendee demographics/college/city, venue capacity, creative- or influencer-level results, causal uplift or incrementality, sponsor cash, any 2026 actuals (2026 figures are a model, not results), reasons for cancellations.
-STYLE: plain text, under 200 words unless asked, no tables, short sentences, Rs for rupees. Today's date: ${new Date().toISOString().slice(0, 10)}.`;
+STYLE: plain text only. Never use markdown: no asterisks, no bullet symbols, no headings. Use short lines starting with words like Evidence:, Arithmetic:, Assumption:, Recommendation:. Under 180 words unless asked, no tables, Rs for rupees. Today's date: ${new Date().toISOString().slice(0, 10)}.`;
 
 async function gemini(model, body) {
-  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 22000);
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), Math.max(3000, Math.min(16000, DEADLINE - Date.now())));
   try { const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GKEY }, body: JSON.stringify(body) }); const j = await r.json(); if (!r.ok) throw Object.assign(new Error((j.error && j.error.message) || 'HTTP ' + r.status), { status: r.status }); return j; } finally { clearTimeout(t); }
 }
 module.exports = async (req, res) => {
@@ -76,10 +77,10 @@ module.exports = async (req, res) => {
   if (!GKEY || !SB || !KEY) return res.status(500).json({ error: 'Server is missing GEMINI_API_KEY, SUPABASE_URL or SUPABASE_ANON_KEY' });
   const b = req.body || {}; if (!Array.isArray(b.messages) || !b.messages.length || JSON.stringify(b).length > 20000) return res.status(400).json({ error: 'bad request' });
   const contents = b.messages.slice(-10).map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(m.content).slice(0, 2000) }] }));
-  const proposals = [], used = []; let text = '', model = null, mi = 0;
+  DEADLINE = Date.now() + 50000; const proposals = [], used = []; let text = '', model = null, mi = 0;
   try {
     for (let i = 0; i < 8; i++) {
-      let j = null, lastErr;
+      let j = null, lastErr; if (Date.now() > DEADLINE - 2500) throw new Error('time budget used up; please ask a narrower question');
       for (; mi < MODELS.length && !j; ) { try { j = await gemini(MODELS[mi], { systemInstruction: { parts: [{ text: SYS }] }, contents, tools: [{ functionDeclarations: DECL }], generationConfig: { temperature: 0.2 } }); model = MODELS[mi]; } catch (e) { lastErr = e; mi++; } }
       if (!j) throw lastErr || new Error('no model available');
       const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
