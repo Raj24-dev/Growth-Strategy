@@ -1,14 +1,12 @@
-"""2026 plan model. Every input comes from the CampusFest 2025 workbook (analysis.json) except ONE assumption: m,
-the share of a channel's average efficiency kept by each added/removed rupee (default 0.6). Usage: python3 -I model.py <analysis.json>"""
 import json, sys
 A = json.load(open(sys.argv[1])); F = A["facts"]
 ST = {r["id"]: r for r in A["stats"]}
 SS = {r["first_campaign_id"]: r for r in A["start_stats"]}
 IDS = ["C01", "C02", "C03", "C04", "C05", "C06", "C07"]
-COMP = {c: SS[c]["started_registered"] / SS[c]["started"] for c in IDS}      # started -> registered
-MED = sorted(COMP.values())[3]                                                # cross-channel median (94.3%)
-GAP_NB = F["show_brochure"] - F["show_no_brochure"]                           # 11.75 pts
-GAP_EARLY = F["show_mid"] - F["show_early"]                                   # 7.23 pts
+COMP = {c: SS[c]["started_registered"] / SS[c]["started"] for c in IDS}
+MED = sorted(COMP.values())[3]
+GAP_NB = F["show_brochure"] - F["show_no_brochure"]
+GAP_EARLY = F["show_mid"] - F["show_early"]
 
 def alloc(total_k):
     """Rule: Paid Social and Creators cut to 50% of 2025; freed money + any headroom fills channels in order of lowest 2025

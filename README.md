@@ -32,11 +32,11 @@ Everything loads into Supabase unchanged (`data/*.json`, 3,685 people, 11,650 in
 
 ## 4. The 2026 model and calculations (`public/model.js`, `scripts/model.py`; JS and Python agree exactly)
 Per channel *c* with 2025 spend S, attendees A, identified I, started T, registered R, confirmed C:
-1. **Spend swap (idea 1).** Factor f = 1 + m x (plan - S) / S, applied to I, R, C and A. Rule for the plan: Paid Social and Creators are cut to 50%; freed money (plus any headroom) fills channels in order of lowest 2025 cost per attendee (Referrals, Organic, College, Community, Ambassadors), each capped at +100% of its 2025 spend.
-2. **Finish-line rescue (idea 3).** Start-to-registered rate moves toward the cross-channel median (94.3%) by gap fraction g.
-3. **Second-chance desk (idea 5).** Recovered confirmations = 300 x (registrations scale) x recovery rate (stretch only).
-4. **Pass-pack (idea 2).** Show-up of everyone rises by g x (82.35% - 70.61%) x 45.6% (share of confirmed without a brochure download).
-5. **Early-bird refresh (idea 4).** g x (79.94% - 72.71%) x 39.3% (share who are early) x (1 - 51.9%), the last term removing the overlap with idea 2 (share of early registrants who also skipped the brochure).
+1. **Move budget (idea 1).** Factor f = 1 + m x (plan - S) / S, applied to I, R, C and A. Rule for the plan: Paid Social and Creators are cut to 50%; freed money (plus any headroom) fills channels in order of lowest 2025 cost per attendee (Referrals, Organic, College, Community, Ambassadors), each capped at +100% of its 2025 spend.
+2. **Follow up on abandoned sign-ups (idea 3).** Start-to-registered rate moves toward the cross-channel median (94.3%) by gap fraction g.
+3. **Win back cancelled and waitlisted people (idea 5).** Recovered confirmations = 300 x (registrations scale) x recovery rate (stretch only).
+4. **Brochure at confirmation (idea 2).** Show-up of everyone rises by g x (82.35% - 70.61%) x 45.6% (share of confirmed without a brochure download).
+5. **Reminder for early registrants (idea 4).** g x (79.94% - 72.71%) x 39.3% (share who are early) x (1 - 51.9%), the last term removing the overlap with idea 2 (share of early registrants who also skipped the brochure).
 6. Visitors = attendees + 125 walk-ins (held flat). Contributions are added one idea at a time, so they sum exactly to the total.
 
 | | 2025 actual | Base | Stretch |
@@ -44,13 +44,13 @@ Per channel *c* with 2025 spend S, attendees A, identified I, started T, registe
 | Spend (channels + ops reserve) | Rs 2.74L | Rs 3.0L (2.74L + 26k) | Rs 3.26L (3.0L + 26k) |
 | Identified / Registered / Confirmed | 3,500 / 2,800 / 2,500 | 3,898 / 3,254 / 2,938 | 4,124 / 3,489 / 3,227 |
 | **Unique visitors** | **2,050** | **2,605** (+555, +27%) | **2,951** (+901, +44%) |
-| Contributions, ideas 1 to 5 | | +433, +23, 0, +79, +20 | +580, +46, +58, +173, +44 |
+| Gain by idea 1 / 2 / 3 / 4 / 5 | | +433 / +79 / +23 / +20 / +0 | +580 / +173 / +46 / +44 / +58 |
 | Sensitivity to m = 0.4 / 0.6 / 0.8 | | 2,458 / 2,605 / 2,751 | 2,745 / 2,951 / 3,156 |
 
 **Assumptions (not in the data):** `m` = 0.6 (share of a channel's average efficiency kept by each added or removed rupee; the data has no spend experiments); g = 0.5 base and 1.0 stretch (share of each measured gap closed); recovery 20% (stretch only); cut Paid/Creators to 50%; +100% cap per channel; Rs 26k ops reserve for ideas 2-5 (the headroom between 2025 spend and the approved Rs 3.0L); walk-ins flat. Cohort gaps are **correlations**, to be confirmed by the hold-outs in slide 3. **Venue capacity is not in the data and is not modelled** (88 waitlisted people hint at a limit).
 
 ## 5. Prioritization framework
-Score = base-case visitors x evidence grade / Rs 10k of new budget. Evidence grade (my own scale): 1.0 effect visible across 2,000+ people (ideas 1-2), 0.7 visible in a subgroup of 275-982 people (ideas 3-4), 0.4 only the pool size is known (idea 5). Idea 1 is money-neutral so it ranks first as the enabler. Scores: pass-pack 79, finish-line 27, early-bird 23, second-chance stretch only. Rejected: bigger paid/creator push, more nurture email, chasing reach, a day-2 return campaign (the target counts unique people).
+Score = base-case visitors x evidence grade / Rs 10k of new budget. Evidence grade (my own scale): 1.0 effect visible across 2,000+ people (ideas 1-2), 0.7 visible in a subgroup of 275-982 people (ideas 3-4), 0.4 only the pool size is known (idea 5). Idea 1 is money-neutral so it ranks first as the enabler. Scores: brochure at confirmation 79, abandoned sign-ups 27, early reminder 23, win-back stretch only. Not doing: a bigger paid or creator push, more nurture email, buying reach, and a day-2 return campaign (the target counts unique people).
 
 ## 6. The product
 Single-page app (`public/index.html`, no build step) reading **Supabase** over REST, plus two Vercel functions: `api/config.js` and `api/chat.js` (Gemini).
@@ -59,7 +59,7 @@ Single-page app (`public/index.html`, no build step) reading **Supabase** over R
 - **2026 plan**: editable spend per channel, m, g, recovery; base/stretch projection, per-idea contributions, sensitivity; saved to `cf_settings`.
 - **Experiments**: five ideas with scale/change/stop thresholds from slide 3; enter a reading, the verdict updates; "Add action" creates a task.
 - **Actions**: tasks with owner, due date, status, persisted in Supabase.
-- **AI analyst**: Gemini function calling. Tools read live data (`get_overview`, `get_campaigns`, `get_cohorts`, `get_weekly`, `get_checkin_quality`, `get_plan`, `get_experiments`, `list_tasks`, `count_rows`, `sample_rows` for raw tables, `calculate`, `propose_task`). The first step of every question is forced to be a data lookup (Gemini `toolConfig` mode ANY), so every number comes from the database and not from model memory. Answers are short and conversational. Tasks are created only after a click on Confirm. The prompt separates evidence, assumptions and correlations and lists what the data cannot answer (ticket revenue, demographics, venue capacity, creative-level results, causal uplift, sponsor cash, 2026 actuals, cancellation reasons).
+- **AI analyst**: Gemini with tools over the live database. Every question starts with a fresh snapshot (headline totals and the full funnel per campaign) already in the prompt, so most answers need one model call. For anything else it searches: `describe_data` lists every table and view with its columns, `query_data` filters (`=`, `!=`, `>`, `<`, `>=`, `<=`, `~` like, `in`), sorts and limits any of them, `count_rows` counts matches, `lookup_person` pulls everything about one person id, and `simulate_plan` runs a what-if (for example move Rs 20,000 between channels) through the same model as the Plan tab. Other tools: `get_overview`, `get_campaigns`, `get_cohorts`, `get_weekly`, `get_plan`, `get_experiments`, `list_tasks`, `calculate` and `propose_task` (tasks are created only after you click Confirm). The prompt keeps facts, assumptions and correlations apart and lists what the data cannot answer.
 - **Suggested test workflow**: ask "Which campaign should I cut and why?", then "Create actions for the top 2 fixes" and Confirm (see Actions); in Campaigns add a spend entry and ask again; ask "What is Paid Social ticket revenue?" to see the refusal; ask "How many check-ins came from the manual source?" for a raw-data count.
 
 ## 7. Setup
@@ -69,18 +69,18 @@ See `DEPLOY.md` (Supabase schema + data load, Vercel environment variables, loca
 - Model parity: Python and JS give identical base/stretch (2,605 / 2,951) and contributions.
 - Database: every view reproduces the workbook numbers (2,050 visitors, all seven channel funnels, 183/88/29 pool, brochure and lead-time show-up, day split).
 - Front end: real browser (Playwright) with mocked REST: all five tabs render with no console errors; plan save, task add, spend entry and AI-proposed task confirm produce the expected writes. **This found one bug (a `step` attribute rejected valid spend amounts) which is fixed.**
-- Chat handler: run against the live Gemini API with mocked database responses: tool use for a recommendation, an honest refusal (ticket revenue), a raw count, and two proposed tasks. Latency (up to 37 s on a stalled model) led to model ordering by measured speed and a 50 s budget. A second round found that the model once answered the ticket-revenue question **without calling a tool and quoted invented figures**; the forced first-step lookup fixed it (re-tested on three prompts: a refusal with no invented numbers, a greeting, and two proposed tasks). The live chat was also used end to end in the deployed app and worked.
+- Chat reliability: a failure-injection suite replaces Gemini with a fake that returns 429 quota errors, 503s, hangs, truncated (`MAX_TOKENS`), empty, blocked and malformed replies, endless tool loops, tool errors, a database outage and bad filters. 28 cases pass: the handler skips exhausted or stalled models, starts a backup model after 5 seconds, rejects truncated or empty replies and retries, cuts off tool loops, and when every model fails it still answers from the live data (and says so). It never returns an empty reply. A real-Gemini run checks the search tools, a what-if, a refusal and task proposals. The browser retries once on a bad gateway and shows a plain message on a hard failure.
 - Deployment: build succeeds; `/api/config` serves; `/api/chat` boots and loads the shared model.
 - **Not verified from my sandbox** (it cannot reach vercel.app or supabase.co from a browser): an end-to-end click-through of the live site, (the live chat path was confirmed working by use). Please run the workflow in section 6 once.
 
 ## 9. Tools and what was reused
-Claude Code (AI-assisted development of all code here), Python (pandas, openpyxl) for the export, model and deck, Chromium/Playwright for the PDF and browser tests, Supabase (free), Vercel (Hobby), Google Gemini API (`gemini-3-flash-preview`, falling back to `gemini-3.1-flash-lite`, `gemini-3.5-flash`, `gemini-flash-latest`). The earlier draft's `gemini-2.5-flash` default no longer works for new keys and was replaced. Nothing was copied from the reference deck: the model, numbers, ideas and thresholds here are derived from the workbook.
+Claude Code (AI-assisted development of all code here), Python (pandas, openpyxl) for the export, model and deck, Chromium/Playwright for the PDF and browser tests, Supabase (free), Vercel (Hobby), Google Gemini API (`gemini-3.5-flash-lite` first, then other Gemini models as fallbacks). The earlier draft's `gemini-2.5-flash` default no longer works for new keys and was replaced. Nothing was copied from the reference deck: the model, numbers, ideas and thresholds here are derived from the workbook.
 
 ## 10. Known limitations
 - `m`, g, the recovery rate and the +100% cap are assumptions; the 2025 data has no cost-vs-scale experiments, so response curves are unproven.
 - Attribution is first-source, not causal; 125 walk-ins are unattributed. Cohort differences are correlations.
 - **Demo security:** no login. Anyone with the link can add tasks, plan changes, spend entries, check-ins and status versions (source records are protected). `/api/chat` is open and uses the owner's Gemini key without rate limiting; add auth and a rate limit before real use. The Supabase publishable key is public by design.
-- Gemini preview models can change or be rate limited; the handler falls back automatically but answers can still vary. Arithmetic goes through the `calculate` tool.
+- **Gemini free-tier limits.** The larger models (`gemini-3-flash-preview`, `gemini-3.5-flash`, `gemini-3.6-flash`) allow only 20 requests a day per model on the free tier, and some models are often overloaded. The handler prefers the fast lite models (`gemini-3.5-flash-lite`, `gemini-flash-lite-latest`), remembers which models are failing, caches identical questions for 5 minutes, and falls back to answers built from the live data, so the chat keeps working when the language model does not.
 - The free Supabase project pauses when idle. Venue capacity, revenue and demographics are not in the data.
 - The Vercel project is not linked to GitHub (the GitHub integration is not installed on that account); it was deployed by file upload, with `index.html` pulled at build time from commit `5d1986e`. Redeploy after changes (see `DEPLOY.md`).
 - Rotate the GitHub token and Gemini key that were shared in chat.

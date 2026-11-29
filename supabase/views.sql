@@ -1,5 +1,3 @@
--- Analytic views. Cleaning rules come from the workbook's own Read me: external people only, latest status version per registration,
--- visitor = distinct external person with result 'admitted' AND verification 'verified', spend = net posted ledger. IST dates.
 create or replace view cf_v_reg_latest as
   select distinct on (registration_id) registration_id, status, effective_at from cf_registration_history order by registration_id, effective_at desc;
 
@@ -65,3 +63,24 @@ create or replace view cf_v_checkin_quality as
 grant select on cf_v_reg_latest, cf_v_funnel, cf_v_overview, cf_v_status_pool, cf_v_show_cohorts, cf_v_signal_showup, cf_v_weekly, cf_v_checkin_quality to anon, authenticated;
 
 do $$ declare v text; begin foreach v in array array['cf_v_reg_latest','cf_v_funnel','cf_v_overview','cf_v_status_pool','cf_v_show_cohorts','cf_v_signal_showup','cf_v_weekly','cf_v_checkin_quality'] loop execute format('alter view %I set (security_invoker = true)', v); end loop; end $$;
+
+create or replace view cf_v_owner_summary with (security_invoker = true) as
+select owner_name, count(*)::int campaigns, sum(identified)::int identified, sum(registered)::int registered, sum(confirmed)::int confirmed, sum(attended)::int attended,
+ sum(spend)::numeric spend, round(sum(spend) / nullif(sum(attended), 0), 1) cost_per_attendee
+from cf_v_funnel group by owner_name;
+
+create or replace view cf_v_checkins_by_day with (security_invoker = true) as
+select (occurred_at at time zone 'Asia/Kolkata')::date as day, source, result, verification, count(*)::int records, count(distinct person_id)::int people
+from cf_checkins group by 1, 2, 3, 4;
+
+create or replace view cf_v_status_by_campaign with (security_invoker = true) as
+select r.campaign_id, l.status, count(*)::int n
+from cf_registrations r
+join cf_people p on p.person_id = r.person_id and p.person_type = 'external'
+join cf_v_reg_latest l on l.registration_id = r.registration_id
+group by 1, 2;
+
+create or replace view cf_v_events_by_campaign with (security_invoker = true) as
+select campaign_id, event_type, count(*)::int events, count(distinct person_id)::int people from cf_interactions group by 1, 2;
+
+grant select on cf_v_owner_summary, cf_v_checkins_by_day, cf_v_status_by_campaign, cf_v_events_by_campaign to anon, authenticated;

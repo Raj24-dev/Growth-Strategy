@@ -1,5 +1,3 @@
--- CampusFest Growth Center schema. Source tables mirror the workbook (cleaned: exact import repeats removed).
--- App tables: cf_tasks, cf_experiments, cf_settings. App-created rows in source tables use ids starting 'APP-' (or 'N' for campaigns).
 create extension if not exists http with schema extensions;
 
 create table if not exists cf_campaigns(campaign_id text primary key, campaign_name text not null, channel text, target_audience text, objective text, owner_name text,
@@ -22,7 +20,6 @@ create table if not exists cf_experiments(idea int primary key, name text not nu
   higher_is_better boolean not null default true, reading numeric, status text not null default 'planned', notes text, updated_at timestamptz not null default now());
 create table if not exists cf_settings(key text primary key, value jsonb not null);
 
--- Loader: reads {"cols":[..],"rows":[[..]]} from a URL and inserts into a table. Timestamps in the files are IST.
 create or replace function cf_load(tbl text, url text) returns int language plpgsql set timezone to 'Asia/Kolkata' as $$
 declare j jsonb; cols text[]; n int; st int; cl text;
 begin
@@ -35,7 +32,6 @@ begin
   get diagnostics n = row_count; return n;
 end $$;
 
--- Row level security: everyone can read; writes only where the app needs them (source rows are immutable).
 do $$ declare t text; begin
   foreach t in array array['cf_campaigns','cf_targets','cf_daily_marketing','cf_people','cf_interactions','cf_registrations','cf_registration_history','cf_checkins','cf_tasks','cf_experiments','cf_settings'] loop
     execute format('alter table %I enable row level security', t);
@@ -62,6 +58,5 @@ do $$ begin
   create policy w_rh_del on cf_registration_history for delete to anon, authenticated using (history_id like 'APP-%');
 exception when duplicate_object then null; end $$;
 
--- Hardening (applied after load): the loader is for the project owner only; views run with the caller's rights.
 revoke execute on function public.cf_load(text, text) from public, anon, authenticated;
 alter function public.cf_load(text, text) set search_path = public, extensions;

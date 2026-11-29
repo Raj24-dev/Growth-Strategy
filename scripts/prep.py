@@ -1,11 +1,9 @@
-"""Export the CampusFest 2025 attendee workbook to compact JSON (cleaned per the workbook's own Read me)
-and compute the 2026 plan model. Usage: python3 -I prep.py <xlsx> <outdir>"""
 import sys, json, math
 import pandas as pd
 
 xlsx, out = sys.argv[1], sys.argv[2]
 x = pd.ExcelFile(xlsx)
-g = lambda s: x.parse(s).drop_duplicates()          # rule: dedupe exact repeats from import retries
+g = lambda s: x.parse(s).drop_duplicates()
 iso = lambda s: s.dt.strftime("%Y-%m-%dT%H:%M:%S")
 
 camp = x.parse("Campaigns"); tg = x.parse("Targets")
@@ -29,7 +27,6 @@ dump("registrations", reg.assign(registered_at=iso(reg.registered_at)), ["regist
 dump("registration_history", rh.assign(effective_at=iso(rh.effective_at)), ["history_id", "registration_id", "status", "effective_at"])
 dump("checkins", ci.assign(occurred_at=iso(ci.occurred_at)), ["event_id", "person_id", "registration_id", "campaign_id", "result", "verification", "source", "occurred_at"])
 
-# ---------- analysis for the 2026 plan (all inputs from the workbook) ----------
 ext = ppl[ppl.person_type == "external"]
 latest = rh.sort_values("effective_at").groupby("registration_id").tail(1)
 regx = reg[reg.person_id.isin(ext.person_id)].merge(latest[["registration_id", "status"]], on="registration_id")
@@ -62,7 +59,7 @@ start_stats = idn.groupby("first_campaign_id").apply(lambda d: pd.Series({"start
 sh_b, sh_nb = cf[cf.brochure].att.mean(), cf[~cf.brochure].att.mean()
 sh_early, sh_mid = cf[cf.early].att.mean(), cf[(cf.lead >= 15) & (cf.lead <= 28)].att.mean()
 p_nb, p_early = (~cf.brochure).mean(), cf.early.mean()
-ov = float(((~cf.brochure) & cf.early).sum() / cf.early.sum())   # share of early registrants who are also non-downloaders
+ov = float(((~cf.brochure) & cf.early).sum() / cf.early.sum())
 facts = dict(
     walkins=walk, total_visitors=int(len(att & set(ext.person_id))),
     confirmed=int(len(conf)), show_all=float(cf.att.mean()),

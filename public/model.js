@@ -1,9 +1,6 @@
-/* Shared analytics + 2026 plan model (browser and serverless). Inputs are Supabase view rows; nothing is hardcoded from the workbook.
-   One unsourced parameter: m (share of a channel's average efficiency kept by each added rupee). */
 (function (root, factory) { if (typeof module === 'object' && module.exports) module.exports = factory(); else root.CFModel = factory(); })(this, function () {
   const sum = (a, f) => a.reduce((x, r) => x + f(r), 0), div = (a, b) => (b ? a / b : 0);
 
-  // Per-campaign diagnosis from cf_v_funnel rows. Rule: Scale = cost/attendee <= 0.85x blended and show-up >= 80%; Fix = > 1.5x blended; else Hold.
   function diagnose(rows) {
     const T = { spend: sum(rows, r => +r.spend), identified: sum(rows, r => r.identified), started: sum(rows, r => r.started), registered: sum(rows, r => r.registered), confirmed: sum(rows, r => r.confirmed), attended: sum(rows, r => r.attended), opted_out: sum(rows, r => r.opted_out) };
     T.cpa = div(T.spend, T.attended); T.idreg = div(T.registered, T.identified); T.regconf = div(T.confirmed, T.registered); T.show = div(T.attended, T.confirmed);
@@ -19,7 +16,6 @@
     return { R, T };
   }
 
-  // Cohort facts from cf_v_show_cohorts + status pool + overview.
   function facts(cohorts, pool, overview) {
     const conf = sum(cohorts, r => r.confirmed), att = sum(cohorts, r => r.attended);
     const rate = a => div(sum(a, r => r.attended), sum(a, r => r.confirmed));
@@ -30,7 +26,6 @@
       pool: p('cancelled') + p('waitlisted') + p('interested'), pool_parts: { cancelled: p('cancelled'), waitlisted: p('waitlisted'), interested: p('interested') } };
   }
 
-  // 2026 projection. rows = cf_v_funnel rows; P = {campaign_id: planned spend}; o = {m, g (gap closed), rec (second-chance recovery), ideas}.
   function run(rows, F, P, o) {
     const { m = 0.6, g = 0.5, rec = 0, ideas = [1, 2, 3, 4, 5] } = o || {}; const has = k => ideas.includes(k);
     const act = rows.filter(r => r.started > 0 && r.registered > 0 && r.attended > 0);
@@ -54,14 +49,12 @@
     return { attended: att, confirmed: conf, registered: regT, identified: identT, visitors: att + F.walkins, per, dpts, extra, spend: sum(Object.values(per), p => p.plan) };
   }
 
-  // Sequential contribution of each idea (added in order 1..5) so the contributions sum exactly to the total.
   function contributions(rows, F, P, o) {
     let prev = sum(rows, r => r.attended) + F.walkins, out = [];
     for (let k = 1; k <= 5; k++) { const v = run(rows, F, P, { ...o, ideas: [1, 2, 3, 4, 5].slice(0, k) }).visitors; out.push(v - prev); prev = v; }
     return out;
   }
 
-  // Experiment verdict from a reading and thresholds.
   function verdict(e) {
     if (e.reading === null || e.reading === undefined || e.reading === '' || isNaN(+e.reading)) return 'no reading';
     const x = +e.reading, hi = e.higher_is_better;
