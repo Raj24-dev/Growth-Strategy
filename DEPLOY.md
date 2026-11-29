@@ -25,6 +25,7 @@ Stack: Supabase (Postgres + REST) + Vercel (static `public/` + functions in `api
 Environment variables (Production and Preview): `SUPABASE_URL`, `SUPABASE_ANON_KEY` (the **publishable** key), `GEMINI_API_KEY` (server only, mark Sensitive), optional `GEMINI_MODEL`. See `.env.example`.
 - Easiest: import this GitHub repo in Vercel (framework "Other", output directory `public`, no build command). `vercel.json` sets the chat function to 60 s.
 - Or the CLI: `npm i -g vercel && vercel --prod`.
+- Without the GitHub integration: create a project with no Git link, add the environment variables, and deploy a package.json with the build command `curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/<commit>/scripts/vercel-build.sh | sh -s <commit>`. The script builds the site and functions from that commit.
 - Turn off Vercel Authentication for a public demo link.
 
 ## 3. Local checks
