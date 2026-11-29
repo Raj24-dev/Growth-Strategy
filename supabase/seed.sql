@@ -1,5 +1,5 @@
 insert into cf_experiments(idea,name,kpi,scale_if,change_if,stop_if,scale_at,stop_at,higher_is_better) values
-(1,'Move budget from Paid Social and Creators to cheaper channels','Cost per attendee of the added spend (Rs)','Added spend costs Rs 140 or less per attendee: add the next 25%','Between Rs 140 and Rs 274: hold the spend and test another audience','Added spend costs Rs 274 or more, which is what Paid Social cost us',140,274,false),
+(1,'Move budget to cheaper channels','Cost per attendee of the added spend (Rs)','Added spend costs Rs 140 or less per attendee: add the next 25%','Between Rs 140 and Rs 274: hold the spend and test another audience','Added spend costs Rs 274 or more, which is what Paid Social cost us',140,274,false),
 (2,'Brochure at confirmation','Show-up gain over the control group (points)','Gain of 4 points or more','Gain of 1 to 4 points: change the message and keep testing','No gain or a loss on event day',4,0,true),
 (3,'Follow up on abandoned sign-ups','Share of Paid Social and Creator starts that finish registering (%)','At least 91% by week 5','87% to 91%: tighten the 24-hour follow-up','Still at or below 87% after 3 weeks',91,87,true),
 (4,'Reminder for early registrants','Show-up of people who registered 43 or more days ahead (%)','At least 78%','74% to 78%: add one more reminder','At or below 74% on event day',78,74,true),

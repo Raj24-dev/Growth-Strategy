@@ -4,10 +4,14 @@ const M = require('../public/model.js');
 const SB = process.env.SUPABASE_URL;
 const KEY = process.env.SUPABASE_ANON_KEY;
 const GKEY = process.env.GEMINI_API_KEY;
+const OR_KEY = process.env.OPENROUTER_API_KEY;
 const BUDGET_MS = +process.env.CHAT_BUDGET_MS || 35000;
-const MODELS = (process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : []).concat([
-  'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.1-flash-lite', 'gemini-3.7-flash', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3-flash-preview'
-]);
+const CACHE_MS = 30 * 60000;
+const OR_LIST_MS = 10 * 60000;
+const OR_URL = 'https://openrouter.ai/api/v1';
+
+const GOOGLE_LITE = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite-preview'];
+const GOOGLE_LARGE = ['gemini-3.7-flash', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3-flash-preview'];
 const H = { apikey: KEY, Authorization: 'Bearer ' + KEY };
 
 const CATALOG = {
@@ -297,83 +301,222 @@ STYLE: talk like a sharp colleague. Give the answer first in one or two plain se
 
 const downUntil = {};
 const cache = new Map();
+const orList = { at: 0, ids: [] };
+let turn = 0;
 
-function coolOff(model, ms) {
-  downUntil[model] = Date.now() + ms;
-}
+const cooldown = (key, ms) => { downUntil[key] = Date.now() + ms; };
 
-function geminiError(status, body) {
-  const msg = (body && body.error && body.error.message) || 'HTTP ' + status;
-  const e = new Error(msg);
-  e.status = status;
-  if (status === 429) {
-    const wait = /retry in ([\d.]+)s/i.exec(msg);
-    e.cool = /per day|PerDay/i.test(msg + JSON.stringify(body)) ? 30 * 60000 : Math.min(300000, wait ? Math.ceil(+wait[1] * 1000) + 1000 : 60000);
-  } else if (status === 404) e.cool = 6 * 3600000;
-  else if (status === 400 || status === 403) e.cool = 10 * 60000;
-  else e.cool = 20000;
-  return e;
-}
-
-function failure(message, cool) {
+function fail(message, cool, scope) {
   const e = new Error(message);
   e.cool = cool;
+  e.scope = scope;
   return e;
 }
 
-async function callGemini(model, body, signal) {
+function httpFailure(provider, status, body) {
+  const msg = String((body && body.error && (body.error.message || body.error.code)) || 'HTTP ' + status);
+  const text = msg + ' ' + JSON.stringify(body || {}).slice(0, 400);
+  const e = new Error(provider + ' ' + status + ': ' + msg.slice(0, 120));
+  if (provider === 'openrouter' && status === 401) { e.cool = 3600000; e.scope = 'provider'; }
+  else if (provider === 'openrouter' && status === 402) { e.cool = 6 * 3600000; e.scope = 'provider'; }
+  else if (status === 429) {
+    const wait = /retry in ([\d.]+)\s*s/i.exec(text);
+    e.cool = /per day|PerDay|per-day|daily/i.test(text) ? 30 * 60000 : Math.min(300000, wait ? Math.ceil(+wait[1] * 1000) + 1000 : 60000);
+  } else if (status === 404) e.cool = 6 * 3600000;
+  else if (status === 400 || status === 403) e.cool = 10 * 60000;
+  else e.cool = 45000;
+  return e;
+}
+
+function safeJson(s) {
+  if (s && typeof s === 'object') return s;
+  try { return JSON.parse(s || '{}'); } catch (e) { return null; }
+}
+
+function toGeminiContents(contents) {
+  return contents.map(c => c.role === 'model'
+    ? { ...c, parts: c.parts.map(p => (p.functionCall && !p.thoughtSignature ? { ...p, thoughtSignature: 'skip_thought_signature_validator' } : p)) }
+    : c);
+}
+
+async function callGoogle(model, system, contents, mode, signal) {
+  const body = {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: toGeminiContents(contents),
+    tools: [{ functionDeclarations: DECL }],
+    toolConfig: mode ? { functionCallingConfig: { mode } } : undefined,
+    generationConfig: { temperature: 0.2, maxOutputTokens: 2048, ...(/^gemini-3/.test(model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}) }
+  };
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GKEY }, body: JSON.stringify(body)
   });
   let j;
-  try { j = await r.json(); } catch (e) { throw failure('unreadable response', 30000); }
-  if (!r.ok) throw geminiError(r.status, j);
+  try { j = await r.json(); } catch (e) { throw fail('unreadable response', 30000); }
+  if (!r.ok) throw httpFailure('google', r.status, j);
   const c = j.candidates && j.candidates[0];
-  if (!c) throw failure('blocked or empty response', 15000);
+  if (!c) throw fail('blocked or empty response', 15000);
   const parts = (c.content && c.content.parts) || [];
   const calls = parts.filter(p => p.functionCall);
   const text = parts.filter(p => p.text && !p.thought).map(p => p.text).join('').trim();
-  if (['MALFORMED_FUNCTION_CALL', 'SAFETY', 'RECITATION', 'PROHIBITED_CONTENT'].includes(c.finishReason)) throw failure(c.finishReason, 5000);
-  if (!calls.length && !text) throw failure('empty reply', 5000);
-  if (!calls.length && c.finishReason === 'MAX_TOKENS') throw failure('truncated reply', 5000);
+  if (['MALFORMED_FUNCTION_CALL', 'SAFETY', 'RECITATION', 'PROHIBITED_CONTENT'].includes(c.finishReason)) throw fail(c.finishReason, 5000);
+  if (!calls.length && !text) throw fail('empty reply', 5000);
+  if (!calls.length && c.finishReason === 'MAX_TOKENS') throw fail('truncated reply', 5000);
   return { parts, calls, text };
 }
 
-function generate(makeBody, deadline) {
+function toOpenAI(system, contents, mode) {
+  const messages = [{ role: 'system', content: system }];
+  let n = 0;
+  let pending = [];
+  for (const c of contents) {
+    if (c.role === 'model') {
+      const calls = c.parts.filter(p => p.functionCall);
+      const text = c.parts.filter(p => p.text && !p.thought).map(p => p.text).join('');
+      const msg = { role: 'assistant', content: text || null };
+      if (calls.length) {
+        pending = calls.map(() => 'call_' + (++n));
+        msg.tool_calls = calls.map((p, i) => ({ id: pending[i], type: 'function', function: { name: p.functionCall.name, arguments: JSON.stringify(p.functionCall.args || {}) } }));
+      }
+      messages.push(msg);
+    } else {
+      const answers = c.parts.filter(p => p.functionResponse);
+      if (answers.length) {
+        answers.forEach(p => messages.push({ role: 'tool', tool_call_id: pending.shift() || 'call_' + (++n), content: JSON.stringify(p.functionResponse.response.result) }));
+      } else {
+        messages.push({ role: 'user', content: c.parts.map(p => p.text || '').join('') });
+      }
+    }
+  }
+  const body = { messages, temperature: 0.2, max_tokens: 1500 };
+  if (mode !== 'NONE') {
+    body.tools = DECL.map(d => {
+      const parameters = { ...d.parameters };
+      if (!parameters.required || !parameters.required.length) delete parameters.required;
+      return { type: 'function', function: { name: d.name, description: d.description, parameters } };
+    });
+    body.tool_choice = 'auto';
+  }
+  return body;
+}
+
+async function callOpenRouter(model, system, contents, mode, signal) {
+  const body = {
+    model, ...toOpenAI(system, contents, mode),
+    provider: { only: ['google-ai-studio', 'google-vertex'], allow_fallbacks: false, require_parameters: true }
+  };
+  const r = await fetch(OR_URL + '/chat/completions', {
+    method: 'POST', signal,
+    headers: { Authorization: 'Bearer ' + OR_KEY, 'Content-Type': 'application/json', 'HTTP-Referer': 'https://campusfest-growth-center-raj24wc-6209.vercel.app', 'X-Title': 'CampusFest Growth Center' },
+    body: JSON.stringify(body)
+  });
+  let j;
+  try { j = await r.json(); } catch (e) { throw fail('unreadable response', 30000); }
+  if (!r.ok) throw httpFailure('openrouter', r.status, j);
+  if (j.error) throw httpFailure('openrouter', +j.error.code || 502, j);
+  const c = j.choices && j.choices[0];
+  if (!c || !c.message) throw fail('empty response', 15000);
+  const text = (typeof c.message.content === 'string' ? c.message.content : '').trim();
+  const calls = [];
+  for (const t of c.message.tool_calls || []) {
+    const args = safeJson(t.function && t.function.arguments);
+    if (!t.function || !t.function.name || args === null) throw fail('malformed tool call', 5000);
+    calls.push({ functionCall: { name: t.function.name, args } });
+  }
+  if (c.finish_reason === 'content_filter') throw fail('content filter', 5000);
+  if (!calls.length && !text) throw fail('empty reply', 5000);
+  if (!calls.length && c.finish_reason === 'length') throw fail('truncated reply', 5000);
+  return { parts: [...(text ? [{ text }] : []), ...calls], calls, text };
+}
+
+async function openRouterModels() {
+  if (!OR_KEY) return [];
+  if (Date.now() - orList.at < OR_LIST_MS) return orList.ids;
+  try {
+    const r = await fetch(OR_URL + '/models', { headers: { Authorization: 'Bearer ' + OR_KEY }, signal: AbortSignal.timeout(4000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    orList.ids = (j.data || []).filter(m => {
+      const free = m.pricing ? Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0 : true;
+      const tools = m.supported_parameters ? m.supported_parameters.includes('tools') : true;
+      return /^google\/gemini[^\s]*:free$/.test(m.id) && free && tools;
+    }).map(m => m.id);
+    orList.at = Date.now();
+  } catch (e) {
+    orList.at = Date.now() - OR_LIST_MS + 60000;
+  }
+  return orList.ids;
+}
+
+function rotate(list, n) {
+  if (!list.length) return [];
+  const k = n % list.length;
+  return list.slice(k).concat(list.slice(0, k));
+}
+
+async function buildPool(only) {
   const now = Date.now();
-  const healthy = MODELS.filter(m => !(downUntil[m] > now));
-  const pool = healthy.length ? healthy : MODELS.slice(0, 3);
+  const up = e => !(downUntil[e.key] > now);
+  const google = id => ({ provider: 'google', id, key: 'google:' + id });
+  const router = id => ({ provider: 'openrouter', id, key: 'openrouter:' + id });
+  const n = turn++;
+  const lite = rotate(GOOGLE_LITE, n).map(google);
+  const large = rotate(GOOGLE_LARGE, n).map(google);
+  let via = [];
+  if (OR_KEY && !(downUntil['openrouter:*'] > now)) via = rotate(await openRouterModels(), n).map(router);
+  let all = [...lite, ...large, ...via];
+  if (only) all = all.filter(e => e.provider === only);
+  const healthy = all.filter(up);
+  return { pool: healthy.length ? healthy : all.slice(0, 3), all, listed: via.map(e => e.id) };
+}
+
+function callEntry(entry, system, contents, mode, signal) {
+  return entry.provider === 'openrouter' ? callOpenRouter(entry.id, system, contents, mode, signal) : callGoogle(entry.id, system, contents, mode, signal);
+}
+
+function generate(system, contents, mode, deadline, pool, trace) {
+  const now = Date.now();
+  const live = pool.filter(e => !(downUntil[e.key] > now));
+  const remaining = (live.length ? live : pool.slice(0, 3)).slice();
   return new Promise((resolve, reject) => {
-    const aborts = [], started = [], failed = new Set();
-    let next = 0, running = 0, done = false, lastErr = null, timer = null;
-    const launch = (hedge) => {
+    const aborts = [], started = [], failed = new Set(), active = {};
+    let running = 0, done = false, lastErr = null, timer = null;
+    const launch = hedge => {
       if (done) return;
-      const exhausted = next >= pool.length || deadline - Date.now() < 1500;
+      const exhausted = !remaining.length || deadline - Date.now() < 1500;
       if (exhausted || (hedge && running >= 3)) {
         if (exhausted && running === 0) { done = true; reject(lastErr || new Error('no model available')); }
         return;
       }
-      const model = pool[next++];
-      started.push(model);
+      let i = hedge ? remaining.findIndex(e => !active[e.provider]) : 0;
+      if (i < 0) i = 0;
+      const entry = remaining.splice(i, 1)[0];
+      const t0 = Date.now();
+      started.push(entry.key);
+      active[entry.provider] = (active[entry.provider] || 0) + 1;
       running++;
       const ac = new AbortController();
       aborts.push(ac);
       const cut = setTimeout(() => ac.abort(), Math.min(20000, Math.max(1500, deadline - Date.now())));
-      callGemini(model, makeBody(model), ac.signal)
+      callEntry(entry, system, contents, mode, ac.signal)
         .then(out => {
+          active[entry.provider]--;
           if (done) return;
           done = true;
           clearTimeout(timer);
           aborts.forEach(a => a.abort());
-          started.slice(0, started.indexOf(model)).filter(m => !failed.has(m)).forEach(m => coolOff(m, 15000));
-          resolve({ ...out, model });
+          started.slice(0, started.indexOf(entry.key)).filter(k => !failed.has(k)).forEach(k => cooldown(k, 15000));
+          trace.push({ model: entry.key, ok: true, ms: Date.now() - t0 });
+          resolve({ ...out, model: entry.provider === 'openrouter' ? 'openrouter:' + entry.id : entry.id, provider: entry.provider });
         })
         .catch(e => {
           running--;
+          active[entry.provider]--;
           if (done) return;
           lastErr = e;
-          failed.add(model);
-          coolOff(model, e.name === 'AbortError' ? 30000 : (e.cool || 20000));
+          failed.add(entry.key);
+          trace.push({ model: entry.key, ok: false, ms: Date.now() - t0, error: String(e.message).slice(0, 140) });
+          if (e.scope === 'provider') cooldown(entry.provider + ':*', e.cool);
+          cooldown(entry.key, e.name === 'AbortError' ? 30000 : (e.cool || 20000));
           clearTimeout(timer);
           launch(false);
         })
@@ -381,16 +524,6 @@ function generate(makeBody, deadline) {
       timer = setTimeout(() => launch(true), 5000);
     };
     launch(false);
-  });
-}
-
-function bodyFor(system, contents, mode) {
-  return model => ({
-    systemInstruction: { parts: [{ text: system }] },
-    contents,
-    tools: [{ functionDeclarations: DECL }],
-    toolConfig: mode ? { functionCallingConfig: { mode } } : undefined,
-    generationConfig: { temperature: 0.2, maxOutputTokens: 2048, ...(/^gemini-3/.test(model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}) }
   });
 }
 
@@ -404,13 +537,47 @@ function tidy(s) {
   return t;
 }
 
+const money = n => 'Rs ' + Math.round(n).toLocaleString('en-IN');
+const nf = n => Math.round(n).toLocaleString('en-IN');
+const pct = x => Math.round(x * 100) + '%';
+
+function poolAnswer(st) {
+  const p = n => (st.pool.find(x => x.status === n) || { n: 0 }).n;
+  const total = p('cancelled') + p('waitlisted') + p('interested');
+  return `${p('cancelled')} registrations are cancelled, ${p('waitlisted')} are waitlisted and ${p('interested')} are still only interested, ${total} in total. The data does not say why people cancelled.`;
+}
+
+function dayAnswer(st) {
+  const ov = st.ov;
+  return `Day 1 had ${nf(ov.day1_visitors)} unique visitors and day 2 had ${nf(ov.day2_visitors)}. ${nf(ov.both_days)} people came on both days, and ${nf(ov.unique_visitors)} different people came in total.`;
+}
+
+function headlineAnswer(st) {
+  const { R, T } = M.diagnose(st.f);
+  const ov = st.ov;
+  const goal = st.targets && st.targets[0] ? +st.targets[0].unique_external_visitors_goal : 2200;
+  const worst = R.slice().sort((a, b) => b.cpa - a.cpa)[0];
+  return `${nf(ov.unique_visitors)} unique visitors came in 2025 against a goal of ${nf(goal)} (${pct(ov.unique_visitors / goal)}), from ${nf(ov.registrations)} registrations and ${nf(ov.confirmed)} confirmed. Spend was ${money(ov.spend)}, which is ${money(T.cpa)} per attendee. The costliest campaign is ${worst.campaign_name} at ${money(worst.cpa)} per attendee.`;
+}
+
+function simpleIntent(question, count) {
+  const t = String(question || '').toLowerCase().replace(/[?.!,;:]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (count > 1 || !t || t.split(' ').length > 14) return null;
+  if (/\b(why|should|recommend|compare|vs|versus|what if|plan|forecast|improve|best|worst|cut|scale|fix|create|propose|add|action|task|percent|rate|cost|spend|per)\b/.test(t)) return null;
+  if (/\b(cancel|cancelled|canceled|waitlist|waitlisted|unconfirmed|pool)\b/.test(t)) return 'pool';
+  if (/\bday ?(1|2|one|two)\b|\bboth days\b|\beach day\b|\bday by day\b/.test(t)) return 'day';
+  if (/\b(headline|summary|overview|at a glance|how did we do|how are we doing|where do we stand|big picture)\b/.test(t)) return 'headline';
+  return null;
+}
+
+function ruleAnswer(intent, st) {
+  return { pool: poolAnswer, day: dayAnswer, headline: headlineAnswer }[intent](st);
+}
+
 function localAnswer(question, st) {
   if (!st) return 'I cannot reach the database right now, so I cannot answer. Please try again in a minute.';
   const { R, T } = M.diagnose(st.f);
   const t = String(question || '').toLowerCase();
-  const money = n => 'Rs ' + Math.round(n).toLocaleString('en-IN');
-  const nf = n => Math.round(n).toLocaleString('en-IN');
-  const pct = x => Math.round(x * 100) + '%';
   const worst = R.slice().sort((a, b) => b.cpa - a.cpa);
   const best = R.slice().filter(r => r.attended).sort((a, b) => a.cpa - b.cpa);
   const ov = st.ov, goal = st.targets && st.targets[0] ? +st.targets[0].unique_external_visitors_goal : 2200;
@@ -423,11 +590,8 @@ function localAnswer(question, st) {
     const [a, b] = best;
     return `Scale ${a.campaign_name} first at ${money(a.cpa)} per attendee with ${pct(a.show)} show-up. ${b.campaign_name} is next at ${money(b.cpa)} and ${pct(b.show)}. The blended average is ${money(T.cpa)}.`;
   }
-  if (/cancel|waitlist|pool|interested/.test(t)) {
-    const p = n => (st.pool.find(x => x.status === n) || { n: 0 }).n;
-    return `${p('cancelled')} registrations are cancelled, ${p('waitlisted')} waitlisted and ${p('interested')} still only interested, ${p('cancelled') + p('waitlisted') + p('interested')} in total. The data does not say why people cancelled.`;
-  }
-  if (/day ?1|day ?2|both days|each day|per day/.test(t)) return `Day 1 had ${ov.day1_visitors} unique visitors and day 2 had ${ov.day2_visitors}. ${ov.both_days} people came on both days.`;
+  if (/cancel|waitlist|pool|interested/.test(t)) return poolAnswer(st);
+  if (/day ?1|day ?2|both days|each day|per day/.test(t)) return dayAnswer(st);
   if (/show.?up|no.?show|turn.?out|attend rate/.test(t)) {
     const s = R.slice().filter(r => r.confirmed).sort((a, b) => a.show - b.show);
     return `Show-up is lowest for ${s[0].campaign_name} at ${pct(s[0].show)} and ${s[1].campaign_name} at ${pct(s[1].show)}, and highest for ${s[s.length - 1].campaign_name} at ${pct(s[s.length - 1].show)}. Overall ${pct(T.show)} of confirmed people attended.`;
@@ -435,14 +599,15 @@ function localAnswer(question, st) {
   if (/plan|2026|project|forecast|stretch|base case/.test(t) && st.plan) {
     const F = M.facts(st.coh, st.pool, ov), P = st.plan;
     const b = M.run(st.f, F, P.spend_base, { m: P.m, g: P.g_base, rec: 0 }), s = M.run(st.f, F, P.spend_stretch, { m: P.m, g: P.g_stretch, rec: P.rec_stretch });
-    return `The saved 2026 plan projects ${Math.round(b.visitors).toLocaleString('en-IN')} unique visitors in the base case and ${Math.round(s.visitors).toLocaleString('en-IN')} in the stretch case, against ${nf(ov.unique_visitors)} in 2025. This is a model that assumes each added rupee keeps ${P.m} of a channel's average efficiency.`;
+    return `The saved 2026 plan projects ${nf(b.visitors)} unique visitors in the base case and ${nf(s.visitors)} in the stretch case, against ${nf(ov.unique_visitors)} in 2025. This is a model that assumes each added rupee keeps ${P.m} of a channel's average efficiency.`;
   }
   if (/track|target|goal|on course|hit/.test(t)) return `2025 ended at ${nf(ov.unique_visitors)} unique visitors against a revised goal of ${nf(goal)}, which is ${pct(ov.unique_visitors / goal)}.`;
-  return `${nf(ov.unique_visitors)} unique visitors came in 2025 against a goal of ${nf(goal)}, at ${money(T.cpa)} per attendee. Ask about a campaign, the funnel, show-up, the 2026 plan or tasks.`;
+  return headlineAnswer(st) + ' Ask about a campaign, the funnel, show-up, the 2026 plan or tasks.';
 }
 
-async function answer(messages) {
+async function answer(messages, opts = {}) {
   const deadline = Date.now() + BUDGET_MS;
+  const trace = [];
   const question = String((messages.filter(m => m.role !== 'assistant').pop() || {}).content || '');
   const contents = messages.slice(-10).map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(m.content).slice(0, 2000) }] }));
   const proposals = [], used = [];
@@ -455,19 +620,25 @@ async function answer(messages) {
     snapshot = '';
   }
 
-  const key = crypto.createHash('sha1').update(snapshot + JSON.stringify(contents.slice(-3))).digest('hex');
+  const intent = !opts.only && st ? simpleIntent(question, messages.length) : null;
+  if (intent) return { reply: ruleAnswer(intent, st), proposals: [], tools_used: [], model: 'rules', trace: opts.debug ? trace : undefined };
+
+  const key = crypto.createHash('sha1').update(snapshot + JSON.stringify(contents.slice(-3)) + (opts.only || '')).digest('hex');
   const hit = cache.get(key);
-  if (hit && hit.until > Date.now()) return { reply: hit.reply, proposals: [], tools_used: [], model: 'cache' };
+  if (hit && hit.until > Date.now()) return { reply: hit.reply, proposals: [], tools_used: [], model: 'cache', trace: opts.debug ? trace : undefined };
 
   const system = SYS + `\nToday is ${new Date().toISOString().slice(0, 10)}.\n` +
     (snapshot ? `LIVE SNAPSHOT fetched just now from the database (headline totals, the full funnel per campaign and the totals per campaign owner):\n${snapshot}` : 'The database snapshot could not be loaded. Say so and do not quote any figures.');
 
-  if (GKEY && snapshot) {
+  let listed = [];
+  if ((GKEY || OR_KEY) && snapshot) {
     try {
+      const built = await buildPool(opts.only);
+      listed = built.listed;
       const maxRounds = 5;
       for (let round = 0; round < maxRounds && !text; round++) {
         const last = round === maxRounds - 1;
-        const out = await generate(bodyFor(system, contents, last ? 'NONE' : undefined), deadline);
+        const out = await generate(system, contents, last ? 'NONE' : undefined, deadline, built.pool, trace);
         model = out.model;
         if (!out.calls.length || last) { text = out.text; break; }
         contents.push({ role: 'model', parts: out.parts });
@@ -499,7 +670,7 @@ async function answer(messages) {
       }
       if (!tidy(text)) {
         contents.push({ role: 'user', parts: [{ text: 'Answer the question now in plain text, using the data above.' }] });
-        const out = await generate(bodyFor(system, contents, 'NONE'), deadline);
+        const out = await generate(system, contents, 'NONE', deadline, built.pool, trace);
         model = out.model;
         text = out.text;
       }
@@ -516,18 +687,26 @@ async function answer(messages) {
     text = localAnswer(question, st) + pending + (st && snapshot ? ' (The language model did not respond in time, so this answer is built directly from the live data.)' : '');
     model = 'local';
   } else if (!proposals.length) {
-    cache.set(key, { reply: text, until: Date.now() + 5 * 60000 });
-    if (cache.size > 60) cache.delete(cache.keys().next().value);
+    cache.set(key, { reply: text, until: Date.now() + CACHE_MS });
+    if (cache.size > 200) cache.delete(cache.keys().next().value);
   }
-  return { reply: text, proposals, tools_used: used, model, detail: failedWith || undefined };
+  const out = { reply: text, proposals, tools_used: used, model, detail: failedWith || undefined };
+  if (opts.debug) {
+    out.trace = trace;
+    out.openrouter_models = listed;
+  }
+  return out;
 }
 
 module.exports = async (req, res) => {
   let messages = null;
+  const opts = {};
   if (req.method === 'GET') {
     const token = process.env.CHAT_TEST_TOKEN;
     if (!token || !req.query || req.query.t !== token || !req.query.q) return res.status(405).json({ error: 'POST only' });
     messages = [{ role: 'user', content: String(req.query.q).slice(0, 500) }];
+    if (['google', 'openrouter'].includes(req.query.provider)) opts.only = req.query.provider;
+    opts.debug = req.query.debug === '1';
   } else if (req.method === 'POST') {
     const b = req.body || {};
     if (!Array.isArray(b.messages) || !b.messages.length || JSON.stringify(b).length > 20000) return res.status(400).json({ error: 'bad request' });
@@ -537,7 +716,7 @@ module.exports = async (req, res) => {
   }
   if (!SB || !KEY) return res.status(500).json({ error: 'Server is missing SUPABASE_URL or SUPABASE_ANON_KEY' });
   try {
-    return res.status(200).json(await answer(messages));
+    return res.status(200).json(await answer(messages, opts));
   } catch (e) {
     return res.status(200).json({ reply: 'Something went wrong on my side. Please ask again.', proposals: [], tools_used: [], model: 'error', detail: String(e.message).slice(0, 120) });
   }

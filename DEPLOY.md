@@ -22,7 +22,7 @@ Stack: Supabase (Postgres + REST) + Vercel (static `public/` + functions in `api
 6. Run the `cf_load` calls as the project owner in the SQL editor (the function is revoked from the public API roles).
 
 ## 2. Vercel
-Environment variables (Production and Preview): `SUPABASE_URL`, `SUPABASE_ANON_KEY` (the **publishable** key), `GEMINI_API_KEY` (server only, mark Sensitive), optional `GEMINI_MODEL`. See `.env.example`.
+Environment variables (Production and Preview): `SUPABASE_URL`, `SUPABASE_ANON_KEY` (the **publishable** key), `GEMINI_API_KEY` (server only, mark Sensitive) and, optionally, `OPENROUTER_API_KEY` (server only, mark Sensitive). OpenRouter is used only as a free fallback: the handler lists OpenRouter's models at request time and keeps only Google Gemini models whose id ends in `:free`, and it sends nothing to OpenRouter if there are none. Never put either key in code, the repo or a zip. See `.env.example`.
 - Easiest: import this GitHub repo in Vercel (framework "Other", output directory `public`, no build command). `vercel.json` sets the chat function to 60 s.
 - Or the CLI: `npm i -g vercel && vercel --prod`.
 - Without the GitHub integration: create a project with no Git link, add the environment variables, and deploy a package.json with the build command `curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/<commit>/scripts/vercel-build.sh | sh -s <commit>`. The script builds the site and functions from that commit.
