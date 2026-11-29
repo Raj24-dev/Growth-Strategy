@@ -63,3 +63,5 @@ create or replace view cf_v_checkin_quality as
   select result, verification, source, count(*)::int records, count(distinct person_id)::int people from cf_checkins group by 1,2,3;
 
 grant select on cf_v_reg_latest, cf_v_funnel, cf_v_overview, cf_v_status_pool, cf_v_show_cohorts, cf_v_signal_showup, cf_v_weekly, cf_v_checkin_quality to anon, authenticated;
+
+do $$ declare v text; begin foreach v in array array['cf_v_reg_latest','cf_v_funnel','cf_v_overview','cf_v_status_pool','cf_v_show_cohorts','cf_v_signal_showup','cf_v_weekly','cf_v_checkin_quality'] loop execute format('alter view %I set (security_invoker = true)', v); end loop; end $$;

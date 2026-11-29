@@ -18,7 +18,8 @@ Stack: Supabase (Postgres + REST) + Vercel (static `public/` + functions in `api
    Expected row counts: 7, 2, 481, 3685, 2840, 5907, 3370, 11650. (`cf_load` uses the `http` extension.)
 3. Run `supabase/views.sql`, then `supabase/seed.sql` (the five experiments and the default plan).
 4. Check: `select * from cf_v_overview;` returns 2050 unique visitors, 125 walk-ins, 2800 registrations.
-5. Regenerate the JSON from the workbook any time: `python3 -I scripts/prep.py "Attendee Dataset.xlsx" data`.
+5. The original workbook is kept in `data/Attendee Dataset.xlsx`. Regenerate the JSON any time: `python3 -I scripts/prep.py "data/Attendee Dataset.xlsx" data`.
+6. Run the `cf_load` calls as the project owner in the SQL editor (the function is revoked from the public API roles).
 
 ## 2. Vercel
 Environment variables (Production and Preview): `SUPABASE_URL`, `SUPABASE_ANON_KEY` (the **publishable** key), `GEMINI_API_KEY` (server only, mark Sensitive), optional `GEMINI_MODEL`. See `.env.example`.
@@ -34,4 +35,4 @@ python3 -I scripts/model.py data/analysis.json                    # prints base 
 ```
 
 ## 4. Rebuild the deck
-`python3 -I scripts/gen_deck.py <build-dir>` writes the HTML (needs `data/` and `scripts/model.py` in that directory); `node scripts/render.js deck.html out.pdf` prints it with Playwright's Chromium.
+`python3 -I scripts/gen_deck.py .` (from the repo root, needs `data/analysis.json`) writes `deck/deck.html`; `node scripts/render.js $PWD/deck/deck.html $PWD/deck/out.pdf` prints it with Playwright's Chromium.

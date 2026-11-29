@@ -2,7 +2,8 @@
 import sys, json, importlib.util, pandas as pd
 B = sys.argv[1]
 sys.argv = ["model.py", f"{B}/data/analysis.json"]
-spec = importlib.util.spec_from_file_location("model", f"{B}/model.py"); M = importlib.util.module_from_spec(spec); spec.loader.exec_module(M)
+import os
+spec = importlib.util.spec_from_file_location("model", os.path.join(os.path.dirname(os.path.abspath(__file__)), "model.py")); M = importlib.util.module_from_spec(spec); spec.loader.exec_module(M)
 F, ST, IDS = M.F, M.ST, M.IDS
 dm = pd.DataFrame(**{"columns": json.load(open(f"{B}/data/daily_marketing.json"))["cols"], "data": json.load(open(f"{B}/data/daily_marketing.json"))["rows"]})
 camp = json.load(open(f"{B}/data/campaigns.json")); AUD = {r[0]: r[3] for r in camp["rows"]}
@@ -97,7 +98,7 @@ S3 = f"""<section class=sl><div class=hd><h1>How I will know what is working, an
 <tr><td><b>5 Second-chance desk</b></td><td>Recovery rate of the 300. Risk: no capacity left; no benchmark.</td><td>Venue capacity confirmed in writing before any outreach</td><td>At least 20% of the pool recovered and capacity free</td><td>10-20%: narrow to the 88 waitlisted</td><td>Below 10% after 2 weeks, or capacity reached</td><td>Release stretch budget only if scaled</td></tr></table>
 <div class=t>Dashboard and AI analyst in the loop (working product: campusfest-growth-center-raj24wc-6209.vercel.app)</div><ul class=n>
 <li>The Growth Center reads the full 2025 workbook from Supabase (3,685 people, 11,650 engagement records, 3,370 check-ins) and applies these rules: each campaign is called Scale, Hold or Fix against blended cost per attendee; the weakest funnel step is named.</li>
-<li>Adding spend, registrations or check-ins updates the funnel, the targets, the plan and the five experiments; actions, owners and thresholds persist in the database.</li>
+<li>Adding spend, check-ins or status changes updates the funnel, targets vs actuals, campaign calls, the plan and the analyst's answers; experiment readings, actions and owners are saved in the database and drive a scale, change or stop verdict.</li>
 <li>The AI analyst queries live data through tools, shows its arithmetic, separates evidence from assumption, proposes tasks only after a click to confirm, and says plainly when the data cannot answer (revenue, demographics, venue capacity, causal uplift).</li>
 <li><b>Cause and effect guardrail:</b> 2025 attribution records the first source, not causal uplift. No budget moves on a scale decision without a hold-out or a week-over-week marginal-cost check.</li></ul></div><div class=ft><span>Growth APM assignment | CampusFest Mumbai | Jainendrajeet Gupta</span><span>slide 3 of 3</span></div></section>"""
 open(f"{B}/deck/deck.html", "w").write(f"<!doctype html><html><head><meta charset=utf-8><title>Growth Strategy - Jainendrajeet Gupta</title><style>{CSS}</style></head><body>{S1}{S2}{S3}</body></html>")

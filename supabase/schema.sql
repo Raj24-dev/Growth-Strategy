@@ -61,3 +61,7 @@ do $$ begin
   create policy w_rh_ins on cf_registration_history for insert to anon, authenticated with check (history_id like 'APP-%');
   create policy w_rh_del on cf_registration_history for delete to anon, authenticated using (history_id like 'APP-%');
 exception when duplicate_object then null; end $$;
+
+-- Hardening (applied after load): the loader is for the project owner only; views run with the caller's rights.
+revoke execute on function public.cf_load(text, text) from public, anon, authenticated;
+alter function public.cf_load(text, text) set search_path = public, extensions;
