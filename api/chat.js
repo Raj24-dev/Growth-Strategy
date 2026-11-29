@@ -301,7 +301,7 @@ STYLE: talk like a sharp colleague. Give the answer first in one or two plain se
 
 const downUntil = {};
 const cache = new Map();
-const orList = { at: 0, ids: [] };
+const orList = { at: 0, ids: [], info: null };
 let turn = 0;
 
 const cooldown = (key, ms) => { downUntil[key] = Date.now() + ms; };
@@ -435,13 +435,21 @@ async function openRouterModels() {
     const r = await fetch(OR_URL + '/models', { headers: { Authorization: 'Bearer ' + OR_KEY }, signal: AbortSignal.timeout(4000) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const j = await r.json();
-    orList.ids = (j.data || []).filter(m => {
+    const listed = j.data || [];
+    orList.info = {
+      total: listed.length,
+      google_gemini: listed.filter(m => /^google\/gemini/.test(m.id)).length,
+      free_models: listed.filter(m => m.id.endsWith(':free')).length,
+      free_google_ids: listed.filter(m => /^google\//.test(m.id) && m.id.endsWith(':free')).map(m => m.id)
+    };
+    orList.ids = listed.filter(m => {
       const free = m.pricing ? Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0 : true;
       const tools = m.supported_parameters ? m.supported_parameters.includes('tools') : true;
       return /^google\/gemini[^\s]*:free$/.test(m.id) && free && tools;
     }).map(m => m.id);
     orList.at = Date.now();
   } catch (e) {
+    orList.info = { error: String(e.message).slice(0, 80) };
     orList.at = Date.now() - OR_LIST_MS + 60000;
   }
   return orList.ids;
@@ -694,6 +702,7 @@ async function answer(messages, opts = {}) {
   if (opts.debug) {
     out.trace = trace;
     out.openrouter_models = listed;
+    out.openrouter_list = orList.info;
   }
   return out;
 }
