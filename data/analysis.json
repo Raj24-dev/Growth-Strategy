@@ -1,0 +1,139 @@
+{
+ "facts": {
+  "walkins": 125,
+  "total_visitors": 2050,
+  "confirmed": 2500,
+  "show_all": 0.77,
+  "show_brochure": 0.8235294117647058,
+  "show_no_brochure": 0.706140350877193,
+  "n_no_brochure": 1140,
+  "show_early": 0.7270875763747454,
+  "show_mid": 0.7993579454253612,
+  "n_early": 982,
+  "p_nb": 0.456,
+  "p_early": 0.3928,
+  "overlap_early_in_nb": 0.5193482688391039,
+  "pool": {
+   "confirmed": 2500,
+   "cancelled": 183,
+   "waitlisted": 88,
+   "interested": 29
+  },
+  "abandoned_starts": 275,
+  "never_started": 425,
+  "identified": 3500,
+  "day1": 1430,
+  "day2": 1345,
+  "both_days": 725,
+  "optout_people": 229
+ },
+ "stats": [
+  {
+   "id": "C01",
+   "name": "Campus Ambassadors",
+   "spend": 42000,
+   "ident": 600,
+   "reg": 520,
+   "conf": 480,
+   "att": 390,
+   "cpa": 107.6923076923077
+  },
+  {
+   "id": "C02",
+   "name": "Paid Social",
+   "spend": 93000,
+   "ident": 960,
+   "reg": 680,
+   "conf": 580,
+   "att": 340,
+   "cpa": 273.52941176470586
+  },
+  {
+   "id": "C03",
+   "name": "Creator Partners",
+   "spend": 59000,
+   "ident": 490,
+   "reg": 350,
+   "conf": 290,
+   "att": 175,
+   "cpa": 337.14285714285717
+  },
+  {
+   "id": "C04",
+   "name": "College Partnerships",
+   "spend": 31000,
+   "ident": 500,
+   "reg": 450,
+   "conf": 420,
+   "att": 385,
+   "cpa": 80.51948051948052
+  },
+  {
+   "id": "C05",
+   "name": "Student Referrals",
+   "spend": 19000,
+   "ident": 410,
+   "reg": 350,
+   "conf": 320,
+   "att": 275,
+   "cpa": 69.0909090909091
+  },
+  {
+   "id": "C06",
+   "name": "Organic Search",
+   "spend": 14000,
+   "ident": 290,
+   "reg": 250,
+   "conf": 225,
+   "att": 195,
+   "cpa": 71.7948717948718
+  },
+  {
+   "id": "C07",
+   "name": "Community Groups",
+   "spend": 16000,
+   "ident": 250,
+   "reg": 200,
+   "conf": 185,
+   "att": 165,
+   "cpa": 96.96969696969697
+  }
+ ],
+ "start_stats": [
+  {
+   "first_campaign_id": "C01",
+   "started": 550,
+   "started_registered": 520
+  },
+  {
+   "first_campaign_id": "C02",
+   "started": 780,
+   "started_registered": 680
+  },
+  {
+   "first_campaign_id": "C03",
+   "started": 420,
+   "started_registered": 350
+  },
+  {
+   "first_campaign_id": "C04",
+   "started": 470,
+   "started_registered": 450
+  },
+  {
+   "first_campaign_id": "C05",
+   "started": 380,
+   "started_registered": 350
+  },
+  {
+   "first_campaign_id": "C06",
+   "started": 265,
+   "started_registered": 250
+  },
+  {
+   "first_campaign_id": "C07",
+   "started": 210,
+   "started_registered": 200
+  }
+ ]
+}
