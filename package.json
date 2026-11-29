@@ -1,0 +1,1 @@
+{ "name": "campusfest-growth-center", "version": "2.0.0", "private": true, "description": "CampusFest Mumbai growth center: Supabase + Vercel + Gemini", "engines": { "node": ">=18" } }
